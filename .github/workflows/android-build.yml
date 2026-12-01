@@ -2,6 +2,7 @@ name: Android Build
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -13,10 +14,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-debug:
-    name: Build Debug APK
+  build:
+    name: Build ${{ matrix.variant }} APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: Debug
+            task: assembleDebug
+            artifact: ShopNite-debug-apk
+            output: app/build/outputs/apk/debug/*.apk
+          - variant: Release
+            task: assembleRelease
+            artifact: ShopNite-release-apk
+            output: app/build/outputs/apk/release/*.apk
 
     steps:
       - name: Check out repository
@@ -32,13 +45,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses >/dev/null
+        uses: android-actions/setup-android@v4
 
       - name: Install Android 35 packages
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
@@ -65,6 +75,7 @@ jobs:
           fi
 
       - name: Create release keystore
+        if: matrix.variant == 'Release'
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
@@ -74,29 +85,17 @@ jobs:
             echo "RELEASE_KEYSTORE_BASE64 secret is not set; release APK will be unsigned."
           fi
 
-      - name: Assemble debug APK
-        run: ./gradlew assembleDebug --stacktrace --no-daemon
-
-      - name: Assemble release APK
+      - name: Assemble ${{ matrix.variant }} APK
         env:
           RELEASE_KEYSTORE_FILE: release.keystore
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --stacktrace --no-daemon
+        run: ./gradlew ${{ matrix.task }} --stacktrace
 
-      - name: Upload debug APK artifact
-        if: success()
+      - name: Upload ${{ matrix.variant }} APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ShopNite-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      - name: Upload release APK artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ShopNite-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.output }}
           if-no-files-found: error
